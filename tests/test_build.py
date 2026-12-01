@@ -9,9 +9,9 @@ REPO_ROOT = Path(__file__).resolve().parents[1]
 
 
 class BuildArchitectureTests(unittest.TestCase):
-    def run_make(self, arch: str | None = None) -> subprocess.CompletedProcess[str]:
+    def run_make(self, arch: str | None = None, strict: str | None = None) -> subprocess.CompletedProcess[str]:
         environment = os.environ.copy()
-        for name in ("ARCH", "MAKEFLAGS", "MFLAGS", "MAKEOVERRIDES", "MAKEFILES"):
+        for name in ("ARCH", "MAKEFLAGS", "MFLAGS", "MAKEOVERRIDES", "MAKEFILES", "MOK_BUILD_STRICT_BF16"):
             environment.pop(name, None)
         command = [
             "make",
@@ -27,6 +27,8 @@ class BuildArchitectureTests(unittest.TestCase):
         ]
         if arch is not None:
             command.append(f"ARCH={arch}")
+        if strict is not None:
+            command.append(f"MOK_BUILD_STRICT_BF16={strict}")
         return subprocess.run(
             command, cwd=REPO_ROOT, env=environment, capture_output=True, text=True
         )
@@ -57,6 +59,18 @@ class BuildArchitectureTests(unittest.TestCase):
         flags = self.build_flags("ALL")
         self.assert_architectures(flags, ["100", "103"], "-DKITTENS_SM100")
         self.assertIn("--threads=2", flags)
+
+    def test_strict_bf16_requires_explicit_sm103_build(self) -> None:
+        native = self.run_make("SM103")
+        self.assertNotIn("make_strict_situ_table.py", native.stdout)
+        strict = self.run_make("SM103", strict="1")
+        self.assertEqual(strict.returncode, 0, strict.stderr)
+        self.assertIn("make_strict_situ_table.py", strict.stdout)
+        self.assertIn("-DMOK_BUILD_STRICT_BF16=1", strict.stdout)
+        for arch in ("SM100", "ALL"):
+            result = self.run_make(arch, strict="1")
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn("requires ARCH=SM103", result.stderr)
 
     def test_unsupported_architecture(self) -> None:
         result = self.run_make("SM90")

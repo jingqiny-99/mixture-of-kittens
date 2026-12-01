@@ -63,15 +63,20 @@ csrc/strict_situ_table.inc: scripts/make_strict_situ_table.py
 	$(PYTHON) $< $@.tmp && mv $@.tmp $@
 
 # Selecting a different build mode must rebuild even with the same output path.
-MODE_STAMP := $(OUT).mode-$(ARCH)-$(MOK_BUILD_STRICT_BF16)
+# Keep build metadata out of the installed package when OUT is a wheel staging path.
+MODE_KEY := $(shell printf '%s' "$(abspath $(OUT))" | cksum | cut -d' ' -f1)
+MODE_DIR := build/mok-flags/$(MODE_KEY)
+MODE_STAMP := $(MODE_DIR)/$(ARCH)-$(MOK_BUILD_STRICT_BF16)
 $(MODE_STAMP):
-	@rm -f "$(OUT)".mode-*
+	@mkdir -p "$(MODE_DIR)"
+	@rm -f "$(MODE_DIR)"/*
 	@touch "$@"
 
 $(OUT): $(SRC) $(HEADERS) $(MODE_STAMP)
 	$(NVCC) $(SRC) $(NVCCFLAGS) -o $(OUT)
 
 clean:
-	rm -f $(OUT) "$(OUT)".mode-*
+	rm -f $(OUT)
+	rm -rf "$(MODE_DIR)"
 
 .PHONY: all test clean

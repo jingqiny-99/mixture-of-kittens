@@ -148,6 +148,22 @@ The default `max_local_tokens=None` caches a workspace for each distinct
 length. With a configured bound, an input above it raises an error.
 `macrobatch_size` independently controls the kernel's internal token ring.
 
+### Per-expert storage
+
+Pass independently allocated BF16 weights or native-columnwise MXFP8 weights to
+`functional.make_split_routed_weight(members)` in the physical expert-slot order.
+If several experts share a grouped allocation, obtain their zero-copy views first:
+
+```python
+experts = functional.split_grouped_routed_weight(grouped_fc1)
+fc1 = functional.make_split_routed_weight([experts[1], experts[0]])
+```
+
+Use the same descriptor for the gate and up arguments when FC1 contains both.
+Keep every payload allocation alive through backward. The descriptor retains its
+MXFP8 scale tensors. A quantized member is `(row, row_scale, col, col_scale, True)`
+with the columnwise payload in the original logical matrix shape.
+
 ### Reference BF16 routed SiTU on SM103
 
 For a routed-only BF16 model that applies route weights **before** FC2, build the optional

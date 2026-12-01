@@ -106,6 +106,7 @@ class SplitRoutedWeight:
     native_columnwise: bool = False
 
 
+# Expert descriptor helpers: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 # The caller owns the data allocations and keeps them alive throughout forward and backward.
 # Their order here defines the physical expert slots consumed by the kernels.
 _MXFP8Expert = tuple[torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor, bool]
@@ -142,7 +143,7 @@ def make_split_routed_weight(members: Sequence[torch.Tensor | _MXFP8Expert]) -> 
     """
     from . import ops
 
-    if not members:
+    if len(members) == 0:
         raise ValueError("at least one expert weight is required")
     first = members[0]
     if isinstance(first, torch.Tensor):

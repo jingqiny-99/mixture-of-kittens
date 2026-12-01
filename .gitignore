@@ -20,6 +20,5 @@ __pycache__/
 .vscode
 *.ncu-rep
 
-# Local extension build mode and generated strict BF16 lookup table
-*.so.mode-*
+# Generated strict BF16 lookup table
 csrc/strict_situ_table.inc*
