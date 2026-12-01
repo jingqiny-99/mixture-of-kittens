@@ -68,7 +68,7 @@ static __device__ __forceinline__ void dispatch_kernel(
     __syncthreads();
 
     if constexpr (SCALE_ROWS) {
-        if (is_worker) router_weights_smem[tid] = peer_rank >= 0 ? router_weights->raw_ptr[row_idx + tid] : 0.0f;
+        if (is_worker) router_weights_smem[tid] = peer_rank < 0 ? 0.0f : (router_weights ? router_weights->raw_ptr[row_idx + tid] : 1.0f);
     }
 
     if (peer_rank >= 0) {

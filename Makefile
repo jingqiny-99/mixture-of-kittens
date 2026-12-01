@@ -2,6 +2,7 @@ SRC ?= csrc/bindings.cu
 HEADERS := $(wildcard csrc/*.cuh) $(wildcard csrc/megakernel/*.cuh)
 NVCC ?= nvcc
 ARCH ?= SM103
+MOK_BUILD_STRICT_BF16 ?= 0
 PYTHON ?= python3
 THUNDERKITTENS_ROOT ?= ./third_party/ThunderKittens
 OUT ?= mok/_C$(shell $(PYTHON) -c "import sysconfig; print(sysconfig.get_config_var('EXT_SUFFIX'))")
@@ -48,10 +49,29 @@ all: $(OUT)
 test: $(OUT)
 	$(PYTHON) -m torch.distributed.run --standalone --nproc-per-node=4 -m pytest -s tests/
 
-$(OUT): $(SRC) $(HEADERS)
+ifeq ($(MOK_BUILD_STRICT_BF16),1)
+ifneq ($(ARCH),SM103)
+$(error MOK_BUILD_STRICT_BF16=1 requires ARCH=SM103)
+endif
+NVCCFLAGS += -DMOK_BUILD_STRICT_BF16=1
+HEADERS += csrc/strict_situ_table.inc
+else ifneq ($(MOK_BUILD_STRICT_BF16),0)
+$(error MOK_BUILD_STRICT_BF16 must be 0 or 1)
+endif
+
+csrc/strict_situ_table.inc: scripts/make_strict_situ_table.py
+	$(PYTHON) $< $@.tmp && mv $@.tmp $@
+
+# Selecting a different build mode must rebuild even with the same output path.
+MODE_STAMP := $(OUT).mode-$(ARCH)-$(MOK_BUILD_STRICT_BF16)
+$(MODE_STAMP):
+	@rm -f "$(OUT)".mode-*
+	@touch "$@"
+
+$(OUT): $(SRC) $(HEADERS) $(MODE_STAMP)
 	$(NVCC) $(SRC) $(NVCCFLAGS) -o $(OUT)
 
 clean:
-	rm -f $(OUT)
+	rm -f $(OUT) "$(OUT)".mode-*
 
 .PHONY: all test clean

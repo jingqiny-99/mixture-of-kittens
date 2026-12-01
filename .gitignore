@@ -19,3 +19,7 @@ __pycache__/
 .DS_store
 .vscode
 *.ncu-rep
+
+# Local extension build mode and generated strict BF16 lookup table
+*.so.mode-*
+csrc/strict_situ_table.inc*

@@ -151,6 +151,7 @@ def _dispatch_mlp_swiglu_combine_fwd_bf16_fake(
     w_routed_down_storage_table: torch.Tensor | None = None,
     situ_beta1: float = 0.0,
     situ_beta2: float = 0.0,
+    reference_route_weights: torch.Tensor | None = None,
 ) -> tuple[
     torch.Tensor,
     torch.Tensor | None, torch.Tensor,
@@ -380,6 +381,7 @@ def _dispatch_mlp_swiglu_combine_bwd_bf16_fake(
     shared_grad_output: torch.Tensor | None = None,
     situ_beta1: float = 0.0,
     situ_beta2: float = 0.0,
+    reference_route_weights: torch.Tensor | None = None,
 ) -> tuple[
     torch.Tensor | None, torch.Tensor,
     torch.Tensor | None, torch.Tensor,

@@ -131,7 +131,7 @@ static __device__ __forceinline__ void dispatch_mlp_swiglu_combine_bwd_kernel(co
         const int comm_cta_idx = cluster_idx * config::CLUSTER_SIZE + cta_rank;
         auto reverse_combine = [&](int macrobatch_idx, int task_idx) {
             dispatch_kernel<true>(g.d_y_buffer, g.d_y_fp8_routed, &g.d_y_sc_routed, &g.d_y_fp8_t_routed, &g.d_y_sc_t_routed,
-                                     &g.router_weights, g.schedule_peer_rank, g.schedule_peer_token_idx,
+                                     g.reference_route_weights ? nullptr : &g.router_weights, g.schedule_peer_rank, g.schedule_peer_token_idx,
                                      nullptr, nullptr, g.d_y_routed_ready,
                                      dispatch_inputs_arrived, dispatch_bitfield,
                                      num_tokens, macrobatch_size, g.minibatch_size, macrobatch_idx, task_idx, g.topk,
@@ -337,7 +337,7 @@ static __device__ __forceinline__ void dispatch_mlp_swiglu_combine_bwd_kernel(co
                                       swiglu_fwd_inputs_arrived, swiglu_fwd_bitfield,
                                       num_tokens, g.swiglu_limit, g.situ_beta, macrobatch_size, g.minibatch_size,
                                       macrobatch_idx, minibatch_idx,
-                                      task_idx, cta_rank, 0, 0, smem_base_addr);
+                                      task_idx, cta_rank, 0, 0, smem_base_addr, g.reference_route_weights);
                 }
             } else {
                 const int num_routed_tasks = macrobatch_num_minibatches * minibatch_routed_bwd_tasks;
@@ -374,7 +374,7 @@ static __device__ __forceinline__ void dispatch_mlp_swiglu_combine_bwd_kernel(co
                                       swiglu_bwd_inputs_arrived, swiglu_bwd_bitfield,
                                       num_tokens, g.swiglu_limit, g.situ_beta, macrobatch_size, g.minibatch_size,
                                       macrobatch_idx, minibatch_idx,
-                                      task_idx, cta_rank, shared_dgrad_down_tasks, 0, shared_row_blocks, macrobatch_idx, smem_base_addr);
+                                      task_idx, cta_rank, shared_dgrad_down_tasks, 0, shared_row_blocks, macrobatch_idx, smem_base_addr, g.reference_route_weights != nullptr);
                 } else if (routed_task_idx < num_routed_tasks) {
                     // Dgrad gate+up: d_x_routed = d_gate @ w_routed_gate + d_up @ w_routed_up
                     const int task_idx = minibatch_task_idx - minibatch_routed_dgrad_down_tasks - minibatch_routed_swiglu_bwd_tasks;
@@ -975,9 +975,20 @@ dispatch_mlp_swiglu_combine_bwd_bf16(
     const std::optional<at::Tensor> &main_grad_routed_down_storage_table = std::nullopt,
     const std::optional<at::Tensor> &shared_grad_output = std::nullopt,
     float situ_beta1 = 0.0f,
-    float situ_beta2 = 0.0f
+    float situ_beta2 = 0.0f,
+    const std::optional<at::Tensor> &reference_route_weights = std::nullopt
 ) {
     validate_situ(swiglu_limit, situ_beta1, situ_beta2);
+    if (reference_route_weights) {
+#if !MOK_BUILD_STRICT_BF16
+        TORCH_CHECK(false, "reference pre-FC2 routing requires a MoK build with MOK_BUILD_STRICT_BF16=1");
+#endif
+        const auto &weights = *reference_route_weights;
+        TORCH_CHECK(!HAS_SHARED && situ_beta1 == 4.0f && situ_beta2 == 25.0f && weights.is_cuda() &&
+                    weights.device() == d_y_buffer.device() && weights.scalar_type() == at::kFloat &&
+                    weights.is_contiguous() && weights.sizes() == schedule_peer_rank.sizes(),
+                    "reference_route_weights must match the BF16 routed SiTU schedule");
+    }
     static_assert(!USE_MXFP8);
     const at::Tensor &d_y_shared = shared_grad_output.has_value() ? *shared_grad_output : d_y_buffer;
     if (shared_grad_output.has_value()) {
@@ -1224,6 +1235,7 @@ dispatch_mlp_swiglu_combine_bwd_bf16(
         .d_w_routed_down = make_routed_d_weight_view(
             d_w_routed_down, hidden_dim, intermediate_dim, 0, 0,
             main_grad_routed_down_storage_table, num_local_experts),
+        .reference_route_weights = reference_route_weights ? reference_route_weights->data_ptr<float>() : nullptr,
         .schedule_peer_rank = kittens::py::tensor_to_gl<index_gl>(schedule_peer_rank),
         .schedule_peer_token_idx = kittens::py::tensor_to_gl<index_gl>(schedule_peer_token_idx),
         .num_tokens = kittens::py::tensor_to_gl<index_gl>(num_tokens),

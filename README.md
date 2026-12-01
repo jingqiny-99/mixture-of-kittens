@@ -148,6 +148,23 @@ The default `max_local_tokens=None` caches a workspace for each distinct
 length. With a configured bound, an input above it raises an error.
 `macrobatch_size` independently controls the kernel's internal token ring.
 
+### Reference BF16 routed SiTU on SM103
+
+For a routed-only BF16 model that applies route weights **before** FC2, build the optional
+reference arithmetic on a GB300 with Triton and a CUDA-enabled PyTorch installation:
+
+```bash
+git submodule update --init --recursive
+MOK_BUILD_STRICT_BF16=1 MOK_ARCH=SM103 python -m pip wheel --no-build-isolation --no-deps . -w dist
+```
+
+Set `MoKConfig(reference_pre_fc2_gate=True)` and pass `situ_beta=(4.0, 25.0)` to
+`forward`. The kernel rounds the weighted SiTU result to BF16 before FC2 and combines
+BF16 contributions in the original route-slot order. The backward uses the same
+forward's scheduled probabilities. For activation checkpointing, replay the full forward
+with the original router weights. The default build and the default runtime configuration
+use the ordinary post-FC2 gate and do not need a generated reference table.
+
 ### MXFP8
 
 To run MoK in MXFP8 mode, pass the activations as-is in BF16 while prequantizing the weights to MXFP8. We *could* quantize the weights inside our kernels, but prequantizing leaves better opportunities for things like FSDP, so we keep it separate and provide the `mxfp8_quantize(...)` function at the ops layer so you can prequantize the weights yourself.

@@ -165,7 +165,8 @@ dispatch_mlp_swiglu_combine_fwd_bf16_entrypoint(
     const std::optional<at::Tensor> &w_routed_up_storage_table = std::nullopt,
     const std::optional<at::Tensor> &w_routed_down_storage_table = std::nullopt,
     float situ_beta1 = 0.0f,
-    float situ_beta2 = 0.0f
+    float situ_beta2 = 0.0f,
+    const std::optional<at::Tensor> &reference_route_weights = std::nullopt
 ) {
     const at::Tensor w_shared_gate = w_shared_gate_optional.value_or(at::Tensor{});
     const at::Tensor w_shared_up = w_shared_up_optional.value_or(at::Tensor{});
@@ -182,7 +183,7 @@ dispatch_mlp_swiglu_combine_fwd_bf16_entrypoint(
                 schedule_peer_rank, schedule_peer_token_idx, num_tokens, tokens_per_expert,
                 topk, swiglu_limit, num_comm_sms, macrobatch_size, minibatch_size,
                 w_routed_gate_storage_table, w_routed_up_storage_table,
-                w_routed_down_storage_table, situ_beta1, situ_beta2);
+                w_routed_down_storage_table, situ_beta1, situ_beta2, reference_route_weights);
         });
     });
 }
@@ -462,7 +463,8 @@ dispatch_mlp_swiglu_combine_bwd_bf16_entrypoint(
     const std::optional<at::Tensor> &main_grad_routed_down_storage_table = std::nullopt,
     const std::optional<at::Tensor> &shared_grad_output = std::nullopt,
     float situ_beta1 = 0.0f,
-    float situ_beta2 = 0.0f
+    float situ_beta2 = 0.0f,
+    const std::optional<at::Tensor> &reference_route_weights = std::nullopt
 ) {
     const at::Tensor w_shared_gate = w_shared_gate_optional.value_or(at::Tensor{});
     const at::Tensor w_shared_up = w_shared_up_optional.value_or(at::Tensor{});
@@ -498,7 +500,7 @@ dispatch_mlp_swiglu_combine_bwd_bf16_entrypoint(
                         w_routed_down_storage_table,
                         main_grad_routed_gate_storage_table,
                         main_grad_routed_up_storage_table,
-                        main_grad_routed_down_storage_table, shared_grad_output, situ_beta1, situ_beta2);
+                        main_grad_routed_down_storage_table, shared_grad_output, situ_beta1, situ_beta2, reference_route_weights);
                 });
             };
             const at::ScalarType main_grad_dtype = main_grad_routed_gate->scalar_type();
@@ -521,7 +523,7 @@ dispatch_mlp_swiglu_combine_bwd_bf16_entrypoint(
                 w_routed_down_storage_table,
                 main_grad_routed_gate_storage_table,
                 main_grad_routed_up_storage_table,
-                main_grad_routed_down_storage_table, shared_grad_output, situ_beta1, situ_beta2);
+                main_grad_routed_down_storage_table, shared_grad_output, situ_beta1, situ_beta2, reference_route_weights);
         });
     };
     return dispatch_ep(x_ptrs.size(), "dispatch_mlp_swiglu_combine_bwd_bf16", dispatch_for_ep);

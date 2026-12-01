@@ -640,6 +640,7 @@ def dispatch_mlp_swiglu_combine_fwd_bf16(
     w_routed_down_storage_table: torch.Tensor | None = None,
     situ_beta1: float = 0.0,
     situ_beta2: float = 0.0,
+    reference_route_weights: torch.Tensor | None = None,
 ) -> tuple[
     torch.Tensor,
     torch.Tensor | None,
@@ -816,7 +817,7 @@ def dispatch_mlp_swiglu_combine_fwd_bf16(
         topk, swiglu_limit, num_comm_sms, macrobatch_size, minibatch_size,
         w_routed_gate_storage_table, w_routed_up_storage_table,
         w_routed_down_storage_table,
-        situ_beta1=situ_beta1, situ_beta2=situ_beta2,
+        situ_beta1=situ_beta1, situ_beta2=situ_beta2, reference_route_weights=reference_route_weights,
     )
 
 
@@ -1551,18 +1552,19 @@ def _bwd_bf16_accum_entrypoint(
     shared_grad_output: torch.Tensor | None = None,
     situ_beta1: float = 0.0,
     situ_beta2: float = 0.0,
+    reference_route_weights: torch.Tensor | None = None,
 ) -> tuple[torch.Tensor | None, ...]:
     """Unchecked BF16 accumulation launch shared by the validated wrapper and eager fast path."""
     if weight_storage_tables is None:
         outputs = _C.dispatch_mlp_swiglu_combine_bwd_bf16(
             *args, *main_grads, shared_grad_output=shared_grad_output,
-            situ_beta1=situ_beta1, situ_beta2=situ_beta2,
+            situ_beta1=situ_beta1, situ_beta2=situ_beta2, reference_route_weights=reference_route_weights,
         )
     else:
         outputs = _C.dispatch_mlp_swiglu_combine_bwd_bf16(
             *args, *main_grads, *weight_storage_tables, *main_grad_storage_tables,
             shared_grad_output=shared_grad_output,
-            situ_beta1=situ_beta1, situ_beta2=situ_beta2,
+            situ_beta1=situ_beta1, situ_beta2=situ_beta2, reference_route_weights=reference_route_weights,
         )
     return outputs[:9]
 
@@ -1695,6 +1697,7 @@ def dispatch_mlp_swiglu_combine_bwd_bf16(
     shared_grad_output: torch.Tensor | None = None,
     situ_beta1: float = 0.0,
     situ_beta2: float = 0.0,
+    reference_route_weights: torch.Tensor | None = None,
 ) -> tuple[
     torch.Tensor | None,
     torch.Tensor,
@@ -1874,7 +1877,7 @@ def dispatch_mlp_swiglu_combine_bwd_bf16(
         schedule_peer_rank, schedule_peer_token_idx, num_tokens, tokens_per_expert,
         topk, swiglu_limit, num_comm_sms, macrobatch_size, minibatch_size,
         shared_grad_output=shared_grad_output,
-        situ_beta1=situ_beta1, situ_beta2=situ_beta2,
+        situ_beta1=situ_beta1, situ_beta2=situ_beta2, reference_route_weights=reference_route_weights,
     )
 
 
@@ -1901,6 +1904,7 @@ def dispatch_mlp_swiglu_combine_bwd_bf16_accum(
     shared_grad_output: torch.Tensor | None = None,
     situ_beta1: float = 0.0,
     situ_beta2: float = 0.0,
+    reference_route_weights: torch.Tensor | None = None,
 ) -> tuple[torch.Tensor | None, ...]:
     """Runs BF16 backward and accumulates wgrad directly into FP32 or BF16 buffers.
 
@@ -1935,7 +1939,7 @@ def dispatch_mlp_swiglu_combine_bwd_bf16_accum(
         *args, main_grads=main_grads,
         weight_storage_tables=weight_storage_tables, main_grad_storage_tables=main_grad_storage_tables,
         shared_grad_output=shared_grad_output,
-        situ_beta1=situ_beta1, situ_beta2=situ_beta2,
+        situ_beta1=situ_beta1, situ_beta2=situ_beta2, reference_route_weights=reference_route_weights,
     )
 
 

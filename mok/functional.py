@@ -41,6 +41,7 @@ class MoKConfig:
     schedule_capacity_multiplier: float = 0.5
     all_gather_top_experts_chunk_bytes: int = 2048
     max_local_tokens: int | None = None  # optional symmetric workspace capacity per EP rank
+    reference_pre_fc2_gate: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -65,6 +66,7 @@ class MoKForwardContext:
     shared_output: torch.Tensor | None = None
     shared_output_gate: torch.Tensor | None = None
     situ_beta: tuple[float, float] | None = None
+    reference_route_weights: torch.Tensor | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -1033,6 +1035,15 @@ def forward(
         ):
             raise ValueError("split routed gate/up/down weights must use one precision")
 
+    reference_weights = None
+    if config.reference_pre_fc2_gate:
+        if not _C.strict_bf16_reference_situ:
+            raise RuntimeError("reference_pre_fc2_gate requires a MoK build with MOK_BUILD_STRICT_BF16=1")
+        if routed_precision_is_mxfp8 or shared_gate_weights is not None or tuple(situ_beta or ()) != (4.0, 25.0):
+            raise ValueError("reference_pre_fc2_gate requires routed-only BF16 SiTU with beta=(4, 25)")
+        from .reference_gate import scheduled_weights
+        reference_weights = scheduled_weights(workspace, schedule, router_weights)
+        activation_kwargs["reference_route_weights"] = reference_weights
     if routed_precision_is_mxfp8:
         if split_weights:
             if any(weight.scale_storage_table is None for weight in split_triplet):
@@ -1207,13 +1218,17 @@ def forward(
             up_routed=up_routed,
             hidden_shared=hidden_shared,
             hidden_routed=hidden_routed,
+            reference_route_weights=reference_weights,
             shared_output=y_shared if shared_output_gate is not None else None,
             shared_output_gate=shared_output_gate,
             situ_beta=situ_beta,
         )
 
     _barrier(workspace, direct)
-    if direct:
+    if reference_weights is not None:
+        from .reference_gate import ordered_sum
+        output = ordered_sum(workspace.combine_buffer, schedule.top_experts)
+    elif direct:
         # y_shared and the gate come from the kernels above; the workspace and routes are validated.
         if shared_output_gate is None:
             output = _C.fwd_epilogue(y_shared, workspace.combine_buffer,
@@ -1273,6 +1288,8 @@ def recompute_forward_context(
     activation_kwargs = _situ_kwargs(situ_beta, swiglu_limit)
     # Fail explicitly instead of passing a descriptor-backed object to the
     # contiguous BF16 custom op.
+    if config.reference_pre_fc2_gate:
+        raise ValueError("reference_pre_fc2_gate requires replaying forward with the original router weights")
     if isinstance(routed_gate_weights, SplitRoutedWeight) or isinstance(
         routed_up_weights, SplitRoutedWeight
     ):
@@ -1655,6 +1672,9 @@ def backward(
     validate_inputs(config, workspace, schedule, x, router_weights, grad_output)
     if not isinstance(forward_context, MoKForwardContext):
         raise TypeError("forward_context must be a MoKForwardContext")
+    if config.reference_pre_fc2_gate != (forward_context.reference_route_weights is not None):
+        raise ValueError("reference_pre_fc2_gate must match the forward context")
+
     if (forward_context.gate_shared is None) != (shared_gate_weights is None):
         raise ValueError("shared weight presence must match the forward context")
 
@@ -1742,6 +1762,8 @@ def backward(
         _reject_func_transforms()
 
     shared_grad_kwargs = _situ_kwargs(forward_context.situ_beta, swiglu_limit)
+    if config.reference_pre_fc2_gate:
+        shared_grad_kwargs["reference_route_weights"] = forward_context.reference_route_weights
     # The direct path implies the conditions of the fused gate kernels: plain operands, no tracer and no transform.
     fused_gate = gate is not None and (direct or _fused_gate_kernels(grad_output, shared_output, gate))
     if gate is not None:
@@ -2009,7 +2031,10 @@ def backward(
             ) = main_grads
 
     _barrier(workspace, direct)
-    if direct:
+    if config.reference_pre_fc2_gate:
+        from .reference_gate import ordered_sum
+        d_x = ordered_sum(workspace.d_x_routed_buffer, schedule.top_experts)
+    elif direct:
         # d_x_shared comes from the kernel above; the workspace and routes are validated.
         d_x = _C.bwd_epilogue(d_x_shared, workspace.d_x_routed_buffer, schedule.top_experts)
     else:

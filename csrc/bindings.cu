@@ -1,9 +1,15 @@
+#include "strict_situ.cuh"
 #include "megakernel/entrypoints.cuh"
 #include "mxfp8.cuh"
 #include "scheduler.cuh"
 #include "utils.cuh"
 
 PYBIND11_MODULE(TORCH_EXTENSION_NAME, m) {
+#if MOK_BUILD_STRICT_BF16
+    m.attr("strict_bf16_reference_situ") = true;
+#else
+    m.attr("strict_bf16_reference_situ") = false;
+#endif
     m.def("all_gather_top_experts", &utils::all_gather_top_experts::all_gather_top_experts_entrypoint, "",
           pybind11::arg("top_experts"), pybind11::arg("all_gather_top_experts_buffer"),
           pybind11::arg("all_gather_top_experts_buffer_multicast_ptr"), pybind11::arg("rank"), pybind11::arg("chunk_bytes"));
@@ -120,7 +126,8 @@ PYBIND11_MODULE(TORCH_EXTENSION_NAME, m) {
           pybind11::arg("w_routed_gate_storage_table") = pybind11::none(),
           pybind11::arg("w_routed_up_storage_table") = pybind11::none(),
           pybind11::arg("w_routed_down_storage_table") = pybind11::none(),
-          pybind11::arg("situ_beta1") = 0.0f, pybind11::arg("situ_beta2") = 0.0f);
+          pybind11::arg("situ_beta1") = 0.0f, pybind11::arg("situ_beta2") = 0.0f,
+          pybind11::arg("reference_route_weights") = pybind11::none());
     m.def("dispatch_mlp_swiglu_combine_bwd_bf16", &dispatch_mlp_swiglu_combine_bwd_bf16_entrypoint, "",
           pybind11::arg("d_y_buffer"), pybind11::arg("d_y_buffer_ptrs"),
           pybind11::arg("d_x_routed_buffer"), pybind11::arg("d_x_routed_buffer_ptrs"),
@@ -151,7 +158,8 @@ PYBIND11_MODULE(TORCH_EXTENSION_NAME, m) {
           pybind11::arg("main_grad_routed_up_storage_table") = pybind11::none(),
           pybind11::arg("main_grad_routed_down_storage_table") = pybind11::none(),
           pybind11::arg("shared_grad_output") = pybind11::none(),
-          pybind11::arg("situ_beta1") = 0.0f, pybind11::arg("situ_beta2") = 0.0f);
+          pybind11::arg("situ_beta1") = 0.0f, pybind11::arg("situ_beta2") = 0.0f,
+          pybind11::arg("reference_route_weights") = pybind11::none());
     m.def("fwd_epilogue", &utils::fwd_epilogue::fwd_epilogue_entrypoint, "",
           pybind11::arg("y_shared"), pybind11::arg("combine_buffer"), pybind11::arg("topk_weights"), pybind11::arg("top_experts"),
           pybind11::arg("shared_output_gate") = pybind11::none());

@@ -388,6 +388,7 @@ struct globals_fwd {
     routed_weight_gl w_routed_down;           // (num_local_experts, H, I)
     routed_weight_sc_gl w_routed_down_sc;     // MXFP8 only: logical down view
 
+    const float *reference_route_weights = nullptr;  // global schedule order, BF16 opt-in only
     index_gl schedule_peer_rank;              // (schedule_capacity,)
     index_gl schedule_peer_token_idx;         // (schedule_capacity,)
     index_gl num_tokens;                      // (1,)
@@ -501,6 +502,7 @@ struct globals_bwd {
     routed_d_weight_gl d_w_routed_down;                   // logical down view
 
     // Schedules
+    const float *reference_route_weights = nullptr;  // mirrors the forward schedule
     index_gl schedule_peer_rank;                          // (schedule_capacity,)
     index_gl schedule_peer_token_idx;                     // (schedule_capacity,)
     index_gl num_tokens;                                  // (1,)

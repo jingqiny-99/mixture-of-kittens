@@ -3,7 +3,11 @@ static __device__ __forceinline__ float situ_fwd(float gate, float up, float2 be
            * (beta.y * tanhf(up / beta.y));
 }
 
-static __device__ __forceinline__ float2 situ_fwd_pair(float2 gate, float2 up, float2 beta) {
+static __device__ __forceinline__ float2 situ_fwd_pair(float2 gate, float2 up, float2 beta, bool reference = false) {
+#if MOK_BUILD_STRICT_BF16
+    if (reference && beta.x == 4.0f && beta.y == 25.0f)
+        return {reference_situ::forward(gate.x, up.x), reference_situ::forward(gate.y, up.y)};
+#endif
     return {situ_fwd(gate.x, up.x, beta), situ_fwd(gate.y, up.y, beta)};
 }
 
@@ -26,12 +30,21 @@ static __device__ __forceinline__ float2 swiglu_bwd_pair(
     const float limit,
     const float2 situ_beta,
     bf16_2 &d_gate,
-    bf16_2 &d_up
+    bf16_2 &d_up,
+    bool reference = false
 ) {
     if constexpr (IS_SITU) {
         float2 da, du, hidden;
-        hidden.x = situ_bwd(gate.x, up.x, d_hidden.x, situ_beta, da.x, du.x);
-        hidden.y = situ_bwd(gate.y, up.y, d_hidden.y, situ_beta, da.y, du.y);
+#if MOK_BUILD_STRICT_BF16
+        if (reference && situ_beta.x == 4.0f && situ_beta.y == 25.0f) {
+            hidden.x = reference_situ::backward(gate.x, up.x, d_hidden.x, da.x, du.x);
+            hidden.y = reference_situ::backward(gate.y, up.y, d_hidden.y, da.y, du.y);
+        } else
+#endif
+        {
+            hidden.x = situ_bwd(gate.x, up.x, d_hidden.x, situ_beta, da.x, du.x);
+            hidden.y = situ_bwd(gate.y, up.y, d_hidden.y, situ_beta, da.y, du.y);
+        }
         d_gate = __floats2bfloat162_rn(da.x, da.y);
         d_up = __floats2bfloat162_rn(du.x, du.y);
         return hidden;
@@ -92,7 +105,8 @@ static __device__ __forceinline__ void swiglu_fwd_kernel(
     const int cta_rank,
     const int gate_up_tile_ready_base_index,
     const int hidden_row_block_ready_base_index,
-    const uint64_t smem_base_addr
+    const uint64_t smem_base_addr,
+    const float *reference_route_weights = nullptr
 ) {
     static constexpr bool USE_ROUTED_MXFP8 = !IS_SHARED && USE_MXFP8;
     using input_bf16_tile = std::conditional_t<USE_ROUTED_MXFP8, quant_bf16_tile, swiglu_tile>;
@@ -180,7 +194,7 @@ static __device__ __forceinline__ void swiglu_fwd_kernel(
                             #pragma unroll
                             for (int k = 0; k < gate.packed_per_tile; ++k)
                                 gate.tiles[i][j].data[k] = situ_fwd_pair(
-                                    gate.tiles[i][j].data[k], up.tiles[i][j].data[k], situ_beta);
+                                    gate.tiles[i][j].data[k], up.tiles[i][j].data[k], situ_beta, reference_route_weights != nullptr);
                         }
                     }
                 } else {
@@ -219,6 +233,23 @@ static __device__ __forceinline__ void swiglu_fwd_kernel(
             }
             __syncthreads();
 
+            if constexpr (!IS_SHARED && !USE_MXFP8 && IS_SITU) {
+                if (reference_route_weights != nullptr) {
+                    const uint32_t base = static_cast<uint32_t>(__cvta_generic_to_shared(&hidden_smem));
+                    for (int index = threadIdx.x; index < config::SWIGLU_Mb * config::SWIGLU_Nb;
+                         index += config::NUM_THREADS) {
+                        const int tile_row = index / config::SWIGLU_Nb;
+                        const int tile_col = index % config::SWIGLU_Nb;
+                        const uint32_t address = swiglu_tile::idx(base, {tile_row, tile_col});
+                        bf16 hidden;
+                        move<bf16>::lds(hidden, address);
+                        const float weight = reference_route_weights[row * config::SWIGLU_Mb + tile_row];
+                        const bf16 weighted = __float2bfloat16_rn(__bfloat162float(hidden) * weight);
+                        move<bf16>::sts(address, weighted);
+                    }
+                    __syncthreads();
+                }
+            }
             if constexpr (USE_ROUTED_MXFP8) {
                 auto &hidden_quant_smem = reinterpret_cast<quant_bf16_tile &>(hidden_smem);
                 auto &hidden_fp8_smem = reinterpret_cast<quant_fp8_tile &>(gate_smem[stage]);
@@ -295,7 +326,8 @@ static __device__ __forceinline__ void swiglu_bwd_kernel(
     const int replayed_gate_up_tile_ready_base_index,
     const int d_gate_up_row_block_ready_base_index,
     const int buffer_done_index,
-    const uint64_t smem_base_addr
+    const uint64_t smem_base_addr,
+    const bool reference_pre_fc2_gate = false
 ) {
     static constexpr bool USE_ROUTED_MXFP8 = !IS_SHARED && USE_MXFP8;
     using gate_up_tile = std::conditional_t<USE_ROUTED_MXFP8, quant_fp8_tile, swiglu_tile>;
@@ -573,8 +605,19 @@ static __device__ __forceinline__ void swiglu_bwd_kernel(
                         const float2 gate = __bfloat1622float2(gate_pairs[j]);
                         const float2 up = __bfloat1622float2(up_pairs[j]);
                         const float2 d_hidden = __bfloat1622float2(d_hidden_pairs[j]);
-                        const float2 hidden = swiglu_bwd_pair<IS_CLAMPED, IS_SITU>(gate, up, d_hidden, swiglu_limit, situ_beta, d_gate_pairs[j], d_up_pairs[j]);
-                        router_grad_partial += d_hidden.x * inv_router_weight * hidden.x + d_hidden.y * inv_router_weight * hidden.y;
+                        float2 d_act = d_hidden;
+                        if (reference_pre_fc2_gate) {
+                            d_act = __bfloat1622float2(__floats2bfloat162_rn(
+                                d_hidden.x * router_weight, d_hidden.y * router_weight));
+                        }
+                        const float2 hidden = swiglu_bwd_pair<IS_CLAMPED, IS_SITU>(
+                            gate, up, d_act, swiglu_limit, situ_beta, d_gate_pairs[j], d_up_pairs[j], reference_pre_fc2_gate);
+                        if (reference_pre_fc2_gate) {
+                            const float2 rounded = __bfloat1622float2(__floats2bfloat162_rn(hidden.x, hidden.y));
+                            router_grad_partial += d_hidden.x * rounded.x + d_hidden.y * rounded.y;
+                        } else {
+                            router_grad_partial += d_hidden.x * inv_router_weight * hidden.x + d_hidden.y * inv_router_weight * hidden.y;
+                        }
                     }
                     const auto *d_gate_words = reinterpret_cast<const uint32_t *>(d_gate_pairs);
                     const auto *d_up_words = reinterpret_cast<const uint32_t *>(d_up_pairs);
